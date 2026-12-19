@@ -17,6 +17,10 @@ test reads those pixels to tell which frame actually appeared on screen.
 - `h264-aac.mp4` and `h264-silent.mp4`: the same 90 frames of H.264 video with B-frames. The first has a 440 Hz tone in stereo AAC at 48 kHz; the second has no audio track.
 - `h264-multitrack.mp4` and `h264-multitrack.mkv`: the same video with two stereo AAC tracks at 48 kHz. Track 0 is a 440 Hz sine (`eng`, `low-tone`); track 1 is an 880 Hz sine (`deu`, `high-tone`) and the container default. Start both sines at phase zero: the GStreamer seek test compares the waveform at specific sample positions. The Matroska metadata check also runs on GStreamer.
 - `hevc-main10-pq.mp4`: 30 frames of silent 10-bit HEVC Main 10 with BT.2020 primaries and PQ transfer. Tested on macOS and Linux; the Windows HEVC decoder is optional.
+- `av1-sdr.mp4`: 150 frames of 8-bit AV1 SDR at 30 fps with a mono 440 Hz
+  AAC track. Windows x86-64 only; repeated seeks use a two-second GOP.
+- `av1-main10-pq.mp4`: 150 frames of silent 10-bit AV1 Main with BT.2020
+  primaries, PQ transfer, and a two-second GOP. Windows x86-64 only.
 - `vp9-10.webm`: two silent 10-bit VP9 Profile 2 frames at 2 fps, for GStreamer.
 - `invalid.mp4`: a plain-text file containing `deliberately invalid MP4`, for input rejection.
 
