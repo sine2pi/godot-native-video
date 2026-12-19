@@ -1,8 +1,9 @@
-# Added Windows AV1 Support
+## Added Windows AV1 Support
 - Windows AV1 is limited to x86-64 and requires the Microsoft "AV1 Video
   Extension" to register the Media Foundation decoder. It supports 8-bit and
   10-bit AV1 in MP4/MOV/M4V with NV12/P010 D3D12 presentation; hardware
   capability and performance depend on the GPU and driver.
+  
 # Native video for Godot
 
 MP4/MOV playback (H.264/HEVC, plus Windows AV1) for stock Godot 4.6+ on
