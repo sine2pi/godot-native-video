@@ -15,6 +15,9 @@ const VideoChecks = struct {
     pts_tolerance: ?f64 = null,
     size: ?[2]i32 = null,
     format: ?core.backend.PixelFormat = null,
+    alternate_format: ?core.backend.PixelFormat = null,
+    matrix: ?core.backend.ColorMatrix = null,
+    primaries: ?core.backend.ColorPrimaries = null,
     transfer: ?core.backend.TransferFunction = null,
 };
 
@@ -61,9 +64,19 @@ fn expectVideoFrame(frame: VideoFrame, index: usize, checks: VideoChecks) !void 
     if (checks.fps) |fps| try expectFrameTime(frame, index, fps, checks.pts_tolerance);
     if (checks.size) |size| try testing.expectEqual(size, [2]i32{ frame.width, frame.height });
     if (checks.format) |format| {
-        try testing.expectEqual(format, frame.pixel_format);
-        if (format == .x420) try testing.expectEqual(@as(i32, 10), frame.color.bit_depth);
+        if (checks.alternate_format) |alternate| {
+            try testing.expect(frame.pixel_format == format or frame.pixel_format == alternate);
+        } else {
+            try testing.expectEqual(format, frame.pixel_format);
+        }
+        if (frame.pixel_format == .x420) {
+            try testing.expectEqual(@as(i32, 10), frame.color.bit_depth);
+        } else if (frame.pixel_format == .nv12) {
+            try testing.expectEqual(@as(i32, 8), frame.color.bit_depth);
+        }
     }
+    if (checks.matrix) |matrix| try testing.expectEqual(matrix, frame.color.matrix);
+    if (checks.primaries) |primaries| try testing.expectEqual(primaries, frame.color.primaries);
     if (checks.transfer) |transfer| try testing.expectEqual(transfer, frame.color.transfer);
 }
 
@@ -127,31 +140,34 @@ fn expectPcm(backend: Backend, comptime channels: usize, tone_hz: ?f64) !void {
     }
 }
 
-fn expectAacEos(backend: Backend) !void {
-    try expectPcmFormat(backend, 2);
-    const expected_frames = 3 * pcm_rate;
+fn expectAacEos(backend: Backend, channels: i32, duration_seconds: f64) !void {
+    try expectPcmFormat(backend, channels);
+    const expected_frames: usize = @intFromFloat(duration_seconds * pcm_rate);
     // Allow two AAC packets of priming or tail padding.
     const padding = 2 * 1024;
     var frames: usize = 0;
-    var energy: [2]f64 = @splat(0);
+    var energy: f64 = 0;
     var previous_pts: f64 = -std.math.inf(f64);
     while (backend.nextAudioChunk()) |chunk| {
-        frames += try pcmFrames(chunk, 2);
+        frames += try pcmFrames(chunk, channels);
         try testing.expect(frames <= expected_frames + padding);
         try testing.expect(std.math.isFinite(chunk.pts_seconds));
         try testing.expect(chunk.pts_seconds + 0.0001 >= previous_pts);
         previous_pts = chunk.pts_seconds;
-        for (0.., chunk.samples) |i, sample| {
+        for (chunk.samples) |sample| {
             try testing.expect(std.math.isFinite(sample));
-            energy[i % 2] += @as(f64, sample) * sample;
+            energy += @as(f64, sample) * sample;
         }
     }
-    try testing.expectApproxEqAbs(@as(f64, expected_frames), @as(f64, @floatFromInt(frames)), padding);
+    try testing.expectApproxEqAbs(
+        @as(f64, @floatFromInt(expected_frames)),
+        @as(f64, @floatFromInt(frames)),
+        padding,
+    );
     try testing.expect(backend.nextAudioChunk() == null);
-    for (energy) |sum| {
-        const rms = @sqrt(sum / @as(f64, @floatFromInt(frames)));
-        try testing.expect(rms > 0.01 and rms < 0.5);
-    }
+    const sample_count: f64 = @floatFromInt(frames * @as(usize, @intCast(channels)));
+    const rms = @sqrt(energy / sample_count);
+    try testing.expect(rms > 0.01 and rms < 0.5);
 }
 
 fn expectSilent(backend: Backend) !void {
@@ -166,7 +182,7 @@ fn closeBounded(backend: Backend) !void {
     try testing.expect(core.sys_clock.nanoTimestamp() - started < 2 * std.time.ns_per_s);
 }
 
-fn expectReplay(path: []const u8, count: usize, checks: VideoChecks, comptime with_audio: bool) !void {
+fn expectReplay(path: []const u8, count: usize, checks: VideoChecks, audio_channels: ?i32) !void {
     const backend = try openFixture(path);
     defer backend.deinit();
 
@@ -174,19 +190,26 @@ fn expectReplay(path: []const u8, count: usize, checks: VideoChecks, comptime wi
     try testing.expectEqual(size, [2]i32{ backend.videoWidth(), backend.videoHeight() });
     const duration = @as(f64, @floatFromInt(count)) / checks.fps.?;
     try testing.expectApproxEqAbs(duration, backend.durationSeconds(), if (gstreamer) 0.05 else 0.1);
-    if (with_audio) {
+    if (audio_channels) |channels| {
         try testing.expectEqual(@as(i32, 1), backend.audioTrackCount());
-        try expectTrackFormat(backend, 0, 2);
+        try expectTrackFormat(backend, 0, channels);
     }
-    const expectAudio = if (with_audio) expectAacEos else expectSilent;
 
     // Either stream can stall if the other stream's queue fills up. Seeking
     // before the first drain once deadlocked GStreamer's paired readers.
     try testing.expect(backend.seek(0));
     try expectVideoFrames(backend, count, checks);
-    try expectAudio(backend);
+    if (audio_channels) |channels| {
+        try expectAacEos(backend, channels, duration);
+    } else {
+        try expectSilent(backend);
+    }
     try testing.expect(backend.seek(0));
-    try expectAudio(backend);
+    if (audio_channels) |channels| {
+        try expectAacEos(backend, channels, duration);
+    } else {
+        try expectSilent(backend);
+    }
     try expectVideoFrames(backend, count, checks);
     try closeBounded(backend);
 
@@ -200,11 +223,11 @@ fn expectReplay(path: []const u8, count: usize, checks: VideoChecks, comptime wi
 }
 
 test "media: H.264 and stereo AAC reach EOS in either drain order and replay" {
-    try expectReplay(fixtures.h264_aac, 90, h264, true);
+    try expectReplay(fixtures.h264_aac, 90, h264, 2);
 }
 
 test "media: silent H.264 reaches EOS and replays without PCM" {
-    try expectReplay(fixtures.h264_silent, 90, h264, false);
+    try expectReplay(fixtures.h264_silent, 90, h264, null);
 }
 
 test "media: multitrack MP4 exposes both audio tracks and decodes PCM" {
@@ -249,8 +272,43 @@ test "media: HEVC Main10 preserves 10-bit PQ video through EOS and replay" {
         .fps = 30,
         .size = .{ 320, 240 },
         .format = .x420,
+        .primaries = .bt2020,
         .transfer = .pq,
-    }, false);
+    }, null);
+}
+
+test "media: AV1 SDR reaches EOS with AAC and replays" {
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    try expectReplay(fixtures.av1_sdr, 150, .{
+        .fps = 30,
+        .size = .{ 640, 368 },
+        .format = .nv12,
+        .alternate_format = .x420,
+        .matrix = .bt709,
+        .primaries = .bt709,
+        .transfer = .bt709,
+    }, 1);
+}
+
+test "media: AV1 Main10 preserves P010 BT.2020 PQ through seek and replay" {
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    try expectReplay(fixtures.av1_hdr10, 150, .{
+        .fps = 30,
+        .size = .{ 640, 368 },
+        .format = .x420,
+        .matrix = .bt2020,
+        .primaries = .bt2020,
+        .transfer = .pq,
+    }, null);
+
+    const backend = try openFixture(fixtures.av1_hdr10);
+    defer backend.deinit();
+    try testing.expect(backend.seek(2.0));
+    const frame = backend.nextVideoFrame() orelse return error.SeekProducedNoVideo;
+    defer frame.release();
+    try expectFrameTime(frame, 60, 30, null);
+    try testing.expectEqual(core.backend.PixelFormat.x420, frame.pixel_format);
+    try testing.expectEqual(@as(i32, 10), frame.color.bit_depth);
 }
 
 test "media: VP9 Profile 2 WebM preserves 10-bit frames on GStreamer" {
