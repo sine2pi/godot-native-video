@@ -52,6 +52,8 @@ pub const MF_MT_AUDIO_SAMPLES_PER_SECOND = GUID.parse("{5FAEEAE7-0290-4C31-9E8A-
 // --- Major-type and subtype value GUIDs (resolved from FOURCC/WAVE_FORMAT) ---
 pub const MFMediaType_Video = GUID.parse("{73646976-0000-0010-8000-00AA00389B71}");
 pub const MFMediaType_Audio = GUID.parse("{73647561-0000-0010-8000-00AA00389B71}");
+pub const MFVideoFormat_HEVC = GUID.parse("{43564548-0000-0010-8000-00AA00389B71}"); // FCC('HEVC')
+pub const MFVideoFormat_AV1 = GUID.parse("{31305641-0000-0010-8000-00AA00389B71}"); // FCC('AV01')
 pub const MFVideoFormat_NV12 = GUID.parse("{3231564E-0000-0010-8000-00AA00389B71}"); // FCC('NV12')
 pub const MFVideoFormat_P010 = GUID.parse("{30313050-0000-0010-8000-00AA00389B71}"); // FCC('P010')
 pub const MFAudioFormat_Float = GUID.parse("{00000003-0000-0010-8000-00AA00389B71}"); // WAVE_FORMAT_IEEE_FLOAT

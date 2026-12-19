@@ -1,5 +1,5 @@
 //! Windows Media Foundation decoder using IMFSourceReader and a DXGI device
-//! manager. Video uses D3D11 NV12 (8-bit) or P010 (HEVC Main10); audio uses
+//! manager. Video uses D3D11 NV12 (8-bit) or P010 (10-bit HEVC/AV1); audio uses
 //! interleaved float32 PCM. No Godot or RenderingDevice dependencies.
 //!
 //! This file owns reader state, track selection, EOS/errors, and translation
@@ -58,6 +58,7 @@ pub const MfBackend = struct {
 
     video_stream_index: i32 = -1,
     audio_stream_index: i32 = -1,
+    video_is_av1: bool = false,
 
     // Negotiated colorimetry (read from the video stream's NATIVE media type at
     // open — the video-processor MFT strips these attributes off its negotiated
@@ -139,6 +140,7 @@ pub const MfBackend = struct {
 
             if (std.meta.eql(major, mf.MFMediaType_Video) and self.video_stream_index < 0) {
                 self.video_stream_index = @intCast(i);
+                self.video_is_av1 = colorimetry.isAv1(nt);
                 // Colorimetry + bit depth live on the native (pre-conversion)
                 // type; the NV12/P010 output type does not carry them forward.
                 self.readColorimetry(nt);
@@ -184,17 +186,15 @@ pub const MfBackend = struct {
 
         const reader = self.pipeline.reader.?;
         const vidx: com.DWORD = @intCast(self.video_stream_index);
-        // Request the output subtype matching detected bit depth; fall back to
-        // NV12 (correcting bit_depth) if the P010 request fails.
-        var ok = self.pipeline.requestSubtype(vidx, if (self.color.bit_depth >= 10) mf.MFVideoFormat_P010 else mf.MFVideoFormat_NV12);
-        if (!ok and self.color.bit_depth >= 10) {
-            self.color.bit_depth = 8;
-            ok = self.pipeline.requestSubtype(vidx, mf.MFVideoFormat_NV12);
-        }
-        if (!ok) {
+        self.color.bit_depth = negotiateVideoOutput(
+            reader,
+            vidx,
+            self.video_is_av1,
+            self.color.bit_depth,
+        ) orelse {
             self.video_stream_index = -1;
             return false;
-        }
+        };
 
         if (com.FAILED(reader.SetStreamSelection(vidx, com.TRUE))) {
             self.video_stream_index = -1;
@@ -213,6 +213,31 @@ pub const MfBackend = struct {
             self.readDisplayAperture(current.?);
         }
         return true;
+    }
+
+    fn negotiateVideoOutput(
+        reader: *mf.IMFSourceReader,
+        video_stream_index: com.DWORD,
+        video_is_av1: bool,
+        detected_bit_depth: i32,
+    ) ?i32 {
+        if (video_is_av1) {
+            if (pipe.MfPipeline.requestSubtypeOn(reader, video_stream_index, mf.MFVideoFormat_P010)) return 10;
+            if (pipe.MfPipeline.requestSubtypeOn(reader, video_stream_index, mf.MFVideoFormat_NV12)) return 8;
+            log.err(
+                "AV1 stream detected, but Windows Media Foundation could not negotiate NV12/P010 output. Verify that Microsoft AV1 Video Extension is installed.",
+                .{},
+            );
+            return null;
+        }
+
+        if (detected_bit_depth >= 10 and
+            pipe.MfPipeline.requestSubtypeOn(reader, video_stream_index, mf.MFVideoFormat_P010))
+        {
+            return 10;
+        }
+        if (pipe.MfPipeline.requestSubtypeOn(reader, video_stream_index, mf.MFVideoFormat_NV12)) return 8;
+        return null;
     }
 
     // Read the current media type's MF_MT_MINIMUM_DISPLAY_APERTURE (used by
@@ -361,6 +386,7 @@ pub const MfBackend = struct {
 
     const PreparedSeek = struct {
         reader: pipe.PreparedReader,
+        video_bit_depth: ?i32,
         audio_track_index: ?i32,
         audio_stream_index: i32,
         audio_format: ?pipe.PcmFormat,
@@ -379,10 +405,15 @@ pub const MfBackend = struct {
 
         if (com.FAILED(candidate.SetStreamSelection(mf.MF_SOURCE_READER_ALL_STREAMS, com.FALSE))) return null;
 
+        var video_bit_depth: ?i32 = null;
         if (self.video_stream_index >= 0) {
             const vidx: com.DWORD = @intCast(self.video_stream_index);
-            const subtype = if (self.color.bit_depth >= 10) mf.MFVideoFormat_P010 else mf.MFVideoFormat_NV12;
-            if (!pipe.MfPipeline.requestSubtypeOn(candidate, vidx, subtype)) return null;
+            video_bit_depth = negotiateVideoOutput(
+                candidate,
+                vidx,
+                self.video_is_av1,
+                self.color.bit_depth,
+            ) orelse return null;
             if (com.FAILED(candidate.SetStreamSelection(vidx, com.TRUE))) return null;
         }
 
@@ -409,6 +440,7 @@ pub const MfBackend = struct {
         keep_reader = true;
         return .{
             .reader = reader,
+            .video_bit_depth = video_bit_depth,
             .audio_track_index = audio_track_index,
             .audio_stream_index = audio_stream_index,
             .audio_format = audio_format,
@@ -417,6 +449,7 @@ pub const MfBackend = struct {
 
     fn commitSeek(self: *MfBackend, prepared: *PreparedSeek) void {
         self.pipeline.commitReader(&prepared.reader);
+        if (prepared.video_bit_depth) |bit_depth| self.color.bit_depth = bit_depth;
         self.audio_stream_index = prepared.audio_stream_index;
         if (prepared.audio_track_index) |track_index| {
             const format = prepared.audio_format.?;
@@ -541,6 +574,7 @@ pub const MfBackend = struct {
         self.audio_rate = 0;
         self.video_stream_index = -1;
         self.audio_stream_index = -1;
+        self.video_is_av1 = false;
         self.selected_audio_track = 0;
         self.applied_audio_track = 0;
         self.color = core.Colorimetry.bt709_defaults;
@@ -669,7 +703,7 @@ pub const MfBackend = struct {
                 .plane_slice = 0,
                 .width = self.width,
                 .height = self.height,
-                // 8-bit -> NV12; 10-bit HEVC Main10 -> P010 tagged x420, the
+                // 8-bit -> NV12; 10-bit HEVC/AV1 -> P010 tagged x420, the
                 // same logical tag the AVF backend uses for 10-bit surfaces.
                 .pixel_format = if (self.color.bit_depth >= 10) .x420 else .nv12,
                 .color = self.color,

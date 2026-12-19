@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dq73sbvx6vgg2"
+path="res://.godot/imported/nv12_to_rgb.glsl-849b4bb0d4f21956c7d6d3170caaa8b3.res"
+
+[deps]
+
+source_file="res://godot-native-video-main/src/core/shaders/nv12_to_rgb.glsl"
+dest_files=["res://.godot/imported/nv12_to_rgb.glsl-849b4bb0d4f21956c7d6d3170caaa8b3.res"]
+
+[params]
+

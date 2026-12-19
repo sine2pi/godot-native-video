@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dmbhup6geclgo"
+path="res://.godot/imported/hdr_color_math.glsl-6b9904885f5a666dfb99ffa7ae353ec7.res"
+
+[deps]
+
+source_file="res://godot-native-video-main/src/core/shaders/hdr_color_math.glsl"
+dest_files=["res://.godot/imported/hdr_color_math.glsl-6b9904885f5a666dfb99ffa7ae353ec7.res"]
+
+[params]
+

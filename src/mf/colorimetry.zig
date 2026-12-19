@@ -64,11 +64,23 @@ pub fn parseRange(v: u32) core.ColorRange {
     };
 }
 
-// Detect the source's bit depth from the native (pre-conversion) video media
-// type. MF_MT_MPEG2_PROFILE carries the demuxer-parsed HEVC general_profile_idc;
-// profile 2 (eAVEncH265VProfile_Main_420_10) identifies a 10-bit 4:2:0 source.
-// Absent or any other value defaults to 8-bit.
+pub fn isAv1(native: *mf.IMFMediaType) bool {
+    var subtype: com.GUID = undefined;
+    return com.SUCCEEDED(native.asAttributes().GetGUID(&mf.MF_MT_SUBTYPE, &subtype)) and
+        std.meta.eql(subtype, mf.MFVideoFormat_AV1);
+}
+
+// Detect the source's bit depth from codec-specific native metadata. The MPEG-2
+// profile attribute is reused by several codecs, so only interpret it for HEVC.
+// AV1 depth is determined by the output subtype negotiated by mf_backend.
 pub fn detectBitDepth(native: *mf.IMFMediaType) i32 {
+    var subtype: com.GUID = undefined;
+    if (com.FAILED(native.asAttributes().GetGUID(&mf.MF_MT_SUBTYPE, &subtype)) or
+        !std.meta.eql(subtype, mf.MFVideoFormat_HEVC))
+    {
+        return 8;
+    }
+
     var profile: u32 = 0;
     if (com.SUCCEEDED(native.asAttributes().GetUINT32(&mf.MF_MT_MPEG2_PROFILE, &profile))) {
         if (profile == mf.eAVEncH265VProfile_Main_420_10) return 10;
