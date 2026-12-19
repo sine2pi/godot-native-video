@@ -286,12 +286,25 @@ pub fn build(b: *Build) !void {
         clips.add("timecode", "stress/timecode.mov");
         clips.add("combined", "stress/combined_stress.mov");
         clips.add("marker", "stress/marker_bframes.mp4");
+        if (target.result.os.tag == .windows) {
+            clips.add("av1_sdr", "decode/av1-sdr.mp4");
+            clips.add("av1_hdr10", "decode/av1-main10-pq.mp4");
+        }
         if (target.result.os.tag != .windows) clips.add("hevc_pq", "decode/hevc-main10-pq.mp4");
         if (target.result.os.tag == .linux) {
             clips.add("multitrack_mkv", "decode/h264-multitrack.mkv");
             clips.add("vp9", "decode/vp9-10.webm");
         }
         b.step("test-media", "Decode the checked-in fixtures with the native backend").dependOn(&media_run.step);
+        if (target.result.os.tag == .windows) {
+            const av1_run = b.addRunArtifact(b.addTest(.{
+                .root_module = media_mod,
+                .filters = &.{"media: AV1"},
+            }));
+            av1_run.addFileInput(b.path("tests/fixtures/decode/av1-sdr.mp4"));
+            av1_run.addFileInput(b.path("tests/fixtures/decode/av1-main10-pq.mp4"));
+            b.step("test-media-av1", "Decode the Windows AV1 media fixtures").dependOn(&av1_run.step);
+        }
     }
 
     // Backend seam: the surface importers and backend-open path resolve their

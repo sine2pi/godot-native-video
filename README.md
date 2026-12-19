@@ -1,10 +1,11 @@
 # Native video for Godot
 
-MP4/MOV playback (H.264/HEVC) for stock Godot 4.6+ on macOS, Windows, and
-Linux. Works with `VideoStreamPlayer` without engine changes. The extension
-controls playback timing and decodes through AVFoundation, Media Foundation,
-or GStreamer. macOS and Windows/D3D12 support presentation without CPU
-copies; Linux uploads CPU-readable planes, with optional hardware decoding.
+MP4/MOV playback (H.264/HEVC, plus Windows AV1) for stock Godot 4.6+ on
+macOS, Windows, and Linux. Works with `VideoStreamPlayer` without engine
+changes. The extension controls playback timing and decodes through
+AVFoundation, Media Foundation, or GStreamer. macOS and Windows/D3D12 support
+presentation without CPU copies; Linux uploads CPU-readable planes, with
+optional hardware decoding.
 
 ## Architecture
 
@@ -131,6 +132,10 @@ hardware decoding but adds a readback before presentation. See
   certify OS/compositor HDR signaling or HDR display output.
 - Windows HEVC needs a registered decoder MFT, typically the "HEVC Video
   Extensions" package. Some Windows installations lack one.
+- Windows AV1 is limited to x86-64 and requires the Microsoft "AV1 Video
+  Extension" to register the Media Foundation decoder. It supports 8-bit and
+  10-bit AV1 in MP4/MOV/M4V with NV12/P010 D3D12 presentation; hardware
+  capability and performance depend on the GPU and driver.
 - Prebuilt libraries require standard single-precision Godot. They won't
   load into a double-precision (`precision=double`) build because core type
   layouts differ. Build from source with `-Dprecision=double`; see
@@ -151,7 +156,8 @@ copies.
 
 ## Scope
 
-- Codecs: H.264 and HEVC (Main and Main10).
+- Codecs: H.264 and HEVC (Main and Main10) on supported platforms, plus 8-bit
+  and 10-bit AV1 on Windows x86-64.
 - Containers: MP4 and MOV; the loader registers `.mp4`, `.mov`, and `.m4v`.
 - Pixel formats: NV12 (8-bit) and 10-bit biplanar x420 (macOS) or P010
   (Windows/Linux), negotiated to match source bit depth. Conversion
@@ -170,9 +176,10 @@ copies.
   playback.
 
 Only this matrix is tested and supported. Other content may play if the
-backend can decode it and its container has a registered extension. VP9/AV1
-is out of scope. For mixed-sample-rate clips, the first audio track sets the
-sample rate; switching to a track with a different rate is refused.
+backend can decode it and its container has a registered extension. AV1 on
+macOS/Linux and VP9, WebM, Matroska, and Opus remain out of scope. For
+mixed-sample-rate clips, the first audio track sets the sample rate;
+switching to a track with a different rate is refused.
 
 ## Building from source
 
